@@ -16,7 +16,7 @@ def main(vict_folder, env_folder, config_ag_folder):
     exp = []       # agentes exploradores
     soc = []       # agentes socorristas
     
-    for i in range(3):
+    for i in range(5):
         cfg_exp.append(os.path.join(config_ag_folder, f"exp_{i+1}.txt"))
         cfg_soc.append(os.path.join(config_ag_folder, f"soc_{i+1}.txt"))
         
@@ -29,7 +29,7 @@ def main(vict_folder, env_folder, config_ag_folder):
         
     # os socorristas precisam se conhecer para executar a estratégia de
     # socorro
-    for i in range(3):
+    for i in range(5):
         soc[i].set_rescuers(soc)
         
     env.run()

@@ -9,7 +9,9 @@ from vs.abstract_agent import AbstAgent
 from vs.constants import VS
 from map import Map
 
-
+import joblib
+import numpy as np
+import pandas as pd
 ## Classe que define o Agente Rescuer com um plano fixo
 class Rescuer(AbstAgent):
     def __init__(self, env, config_file):
@@ -30,7 +32,7 @@ class Rescuer(AbstAgent):
         self.plan_walk_time = 0.0   # previewed time to walk during rescue
         self.x = 0                  # the current x position of the rescuer when executing the plan
         self.y = 0                  # the current y position of the rescuer when executing the plan
-        self.explorers_remaining = {"EXP_1", "EXP_2", "EXP_3"} # control explorers
+        self.explorers_remaining = {"EXP_1", "EXP_2", "EXP_3", "EXP_4", "EXP_5"} # control explorers
         self.rescuers = []          # list of all rescuers
                 
         # Starts in IDLE state.
@@ -52,9 +54,6 @@ class Rescuer(AbstAgent):
         print(f"{self.NAME}: que consiste fazer uma lista de ações e...")
         print(f"{self.NAME}: salvá-las em self.plan. No método deliberate,")
         print(f"{self.NAME}: o socorrista executa uma ação do plano por chamada.")
-        
-
-
         
     def merge_maps(self, exp_name, map, victims):
         """ The explorer named exp_name sends the map containing the walls and
@@ -94,6 +93,14 @@ class Rescuer(AbstAgent):
         #    x, y = coord
         #    print(f"{self.NAME} Victim {seq} at ({x}, {y}) vs: {vital_signals}")
 
+        df_map = self.montar_df_mapa()
+        df_map = self.prever_tri_e_sobr(
+            df_map,
+            clf_path="classificador.joblib",
+            reg_path="regressor.joblib"
+        )
+        df_map.to_csv("map.csv", index=False)
+        print(f"{self.NAME}: map.csv salvo com {(df_map['id'] != -1).sum()} vítimas previstas.")
         ##################
         ### CLUSTERING ###
         ##################
@@ -104,7 +111,7 @@ class Rescuer(AbstAgent):
         ### SEND CLUSTERS ###
         #####################
         # Send map and cluster to the other rescuer agents
-        for i in range(3):
+        for i in range(5):
             self.rescuers[i].do_rescue(self.map, clusters)
             
         
@@ -145,4 +152,50 @@ class Rescuer(AbstAgent):
         #input(f"{self.NAME} remaining time: {self.get_rtime()} Tecle enter")
 
         return True
+    
+    def montar_df_mapa(self):
+        rows = []
+        for (x_rel, y_rel), (difficulty, victim_seq, _) in sorted(self.map.map_data.items()):
+            if victim_seq != VS.NO_VICTIM and victim_seq in self.victims:
+                _, vs = self.victims[victim_seq]
+                rows.append({
+                    "x_rel": x_rel, "y_rel": y_rel, "obst": round(float(difficulty), 2),
+                    "id": victim_seq,
+                    "idade": vs[1], "fc": vs[2], "fr": vs[3], "pas": vs[4],
+                    "spo2": vs[5], "temp": vs[6], "pr": vs[7], "sg": vs[8],
+                    "fx": vs[9], "queim": vs[10], "gcs": vs[11], "avpu": vs[12],
+                    "tri": -1, "sobr": -1.0
+                })
+            else:
+                rows.append({
+                    "x_rel": x_rel, "y_rel": y_rel, "obst": round(float(difficulty), 2),
+                    "id": -1,
+                    "idade": -1, "fc": -1, "fr": -1, "pas": -1,
+                    "spo2": -1, "temp": -1.0, "pr": -1, "sg": -1,
+                    "fx": -1, "queim": -1, "gcs": -1, "avpu": -1,
+                    "tri": -1, "sobr": -1.0
+                })
 
+        return pd.DataFrame(rows)
+
+    def prever_tri_e_sobr(self, df_map, clf_path="classificador.joblib", reg_path="regressor.joblib"):
+        feature_cols = [
+            "idade", "fc", "fr", "pas", "spo2", "temp",
+            "pr", "sg", "fx", "queim", "gcs", "avpu"
+        ]
+
+        mask = df_map["id"] != -1
+        if not mask.any():
+            print(f"{self.NAME}: Nenhuma vítima encontrada para prever.")
+            return df_map
+
+        clf = joblib.load(clf_path)
+        reg = joblib.load(reg_path)
+
+        X_clf = df_map.loc[mask, list(clf.feature_names_in_)] if hasattr(clf, "feature_names_in_") else df_map.loc[mask, feature_cols]
+        X_reg = df_map.loc[mask, list(reg.feature_names_in_)] if hasattr(reg, "feature_names_in_") else df_map.loc[mask, feature_cols]
+
+        df_map.loc[mask, "tri"] = clf.predict(X_clf).astype(int)
+        df_map.loc[mask, "sobr"] = np.round(reg.predict(X_reg).astype(float), 4)
+
+        return df_map
