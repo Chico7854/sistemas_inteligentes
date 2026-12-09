@@ -213,6 +213,9 @@ class Explorer(AbstAgent):
                 self.alvo = None
             return
 
+        # guarda quantas paredes ela conhecia quando escolheu o alvo
+        self.paredes_no_alvo = len(self.paredes)
+
         # busca em largura saindo das celulas visitadas e passando por tudo
         # que nao e parede conhecida
         vistas = set(self.visitadas)
@@ -298,7 +301,10 @@ class Explorer(AbstAgent):
                 return passos
             if self.alvo is None:
                 return None
-            if self.alvo in self.paredes or self.map.in_map(self.alvo):
+            # se apareceu parede nova, o alvo pode ter ficado fechado
+            # (sem caminho ate ele), entao escolhe de novo
+            if (self.alvo in self.paredes or self.map.in_map(self.alvo) or
+                    len(self.paredes) != self.paredes_no_alvo):
                 self.escolhe_alvo()
                 continue
             return self.proximo_guiado()
