@@ -30,7 +30,7 @@ class Rescuer(AbstAgent):
         self.plan_walk_time = 0.0   # previewed time to walk during rescue
         self.x = 0                  # the current x position of the rescuer when executing the plan
         self.y = 0                  # the current y position of the rescuer when executing the plan
-        self.explorers_remaining = {"EXP_1", "EXP_2", "EXP_3"} # control explorers
+        self.explorers_remaining = {"EXP_1", "EXP_2", "EXP_3", "EXP_4", "EXP_5"} # control explorers
         self.rescuers = []          # list of all rescuers
                 
         # Starts in IDLE state.
@@ -104,7 +104,7 @@ class Rescuer(AbstAgent):
         ### SEND CLUSTERS ###
         #####################
         # Send map and cluster to the other rescuer agents
-        for i in range(3):
+        for i in range(5):
             self.rescuers[i].do_rescue(self.map, clusters)
             
         
