@@ -96,8 +96,8 @@ class Rescuer(AbstAgent):
         df_map = self.montar_df_mapa()
         df_map = self.prever_tri_e_sobr(
             df_map,
-            clf_path="classificador.joblib",
-            reg_path="regressor.joblib"
+            clf_path="modelo_tri.joblib",
+            reg_path="modelo_sobr.joblib"
         )
         df_map.to_csv("map.csv", index=False)
         print(f"{self.NAME}: map.csv salvo com {(df_map['id'] != -1).sum()} vítimas previstas.")
@@ -179,7 +179,12 @@ class Rescuer(AbstAgent):
         return pd.DataFrame(rows)
 
     def prever_tri_e_sobr(self, df_map, clf_path="modelo_tri.joblib", reg_path="modelo_sobr.joblib"):
-        feature_cols = [
+        feature_cols_tri = [
+            "idade", "fc", "fr", "pas", "spo2", "temp",
+            "pr", "sg", "fx", "queim"
+        ]
+        
+        feature_cols_sobr = [
             "idade", "fc", "fr", "pas", "spo2", "temp",
             "pr", "sg", "fx", "queim", "gcs", "avpu"
         ]
@@ -192,8 +197,8 @@ class Rescuer(AbstAgent):
         clf = joblib.load(clf_path)
         reg = joblib.load(reg_path)
 
-        X_clf = df_map.loc[mask, list(clf.feature_names_in_)] if hasattr(clf, "feature_names_in_") else df_map.loc[mask, feature_cols]
-        X_reg = df_map.loc[mask, list(reg.feature_names_in_)] if hasattr(reg, "feature_names_in_") else df_map.loc[mask, feature_cols]
+        X_clf = df_map.loc[mask, list(clf.feature_names_in_)] if hasattr(clf, "feature_names_in_") else df_map.loc[mask, feature_cols_tri]
+        X_reg = df_map.loc[mask, list(reg.feature_names_in_)] if hasattr(reg, "feature_names_in_") else df_map.loc[mask, feature_cols_sobr]
 
         df_map.loc[mask, "tri"] = clf.predict(X_clf).astype(int)
         df_map.loc[mask, "sobr"] = np.round(reg.predict(X_reg).astype(float), 4)
