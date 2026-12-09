@@ -9,9 +9,6 @@ from vs.abstract_agent import AbstAgent
 from vs.constants import VS
 from map import Map
 
-import joblib
-import numpy as np
-import pandas as pd
 ## Classe que define o Agente Rescuer com um plano fixo
 class Rescuer(AbstAgent):
     def __init__(self, env, config_file):
@@ -94,18 +91,14 @@ class Rescuer(AbstAgent):
         #    print(f"{self.NAME} Victim {seq} at ({x}, {y}) vs: {vital_signals}")
 
         df_map = self.montar_df_mapa()
-        df_map = self.prever_tri_e_sobr(
-            df_map,
-            clf_path="modelo_tri.joblib",
-            reg_path="modelo_sobr.joblib"
-        )
+        df_map = self.prever_tri_e_sobr(df_map, "./models")
         df_map.to_csv("map.csv", index=False)
         print(f"{self.NAME}: map.csv salvo com {(df_map['id'] != -1).sum()} vítimas previstas.")
         ##################
         ### CLUSTERING ###
         ##################
         # O agente socorrista mestre faz o clustering
-        clusters = []
+        clusters = self.fazer_clustering(df_map, 11, "clusters")
         
         #####################
         ### SEND CLUSTERS ###
@@ -154,6 +147,8 @@ class Rescuer(AbstAgent):
         return True
     
     def montar_df_mapa(self):
+        import pandas as pd
+        
         rows = []
         for (x_rel, y_rel), (difficulty, victim_seq, _) in sorted(self.map.map_data.items()):
             if victim_seq != VS.NO_VICTIM and victim_seq in self.victims:
@@ -178,7 +173,10 @@ class Rescuer(AbstAgent):
 
         return pd.DataFrame(rows)
 
-    def prever_tri_e_sobr(self, df_map, clf_path="modelo_tri.joblib", reg_path="modelo_sobr.joblib"):
+    def prever_tri_e_sobr(self, df_map, models_path):
+        import joblib
+        import numpy as np
+        
         feature_cols_tri = [
             "idade", "fc", "fr", "pas", "spo2", "temp",
             "pr", "sg", "fx", "queim"
@@ -194,8 +192,8 @@ class Rescuer(AbstAgent):
             print(f"{self.NAME}: Nenhuma vítima encontrada para prever.")
             return df_map
 
-        clf = joblib.load(clf_path)
-        reg = joblib.load(reg_path)
+        clf = joblib.load(f"{models_path}/modelo_tri.joblib")
+        reg = joblib.load(f"{models_path}/modelo_sobr.joblib")
 
         X_clf = df_map.loc[mask, list(clf.feature_names_in_)] if hasattr(clf, "feature_names_in_") else df_map.loc[mask, feature_cols_tri]
         X_reg = df_map.loc[mask, list(reg.feature_names_in_)] if hasattr(reg, "feature_names_in_") else df_map.loc[mask, feature_cols_sobr]
@@ -204,3 +202,46 @@ class Rescuer(AbstAgent):
         df_map.loc[mask, "sobr"] = np.round(reg.predict(X_reg).astype(float), 4)
 
         return df_map
+    
+    def fazer_clustering(self, df_map, k, output_dir, seed=67):
+        from sklearn.cluster import KMeans
+        from sklearn.preprocessing import MinMaxScaler
+        import numpy as np
+        import os
+        import glob
+        
+        df_v = df_map[df_map["id"] != -1].copy()
+        os.makedirs(output_dir, exist_ok=True)
+        
+        for old_file in glob.glob(os.path.join(output_dir, "cluster_*.txt")):
+            os.remove(old_file)
+            
+        if df_v.empty:
+            print(f"{self.NAME}: Nenhuma vítima encontrada para clusterizar.")
+            return []
+
+        xy = MinMaxScaler().fit_transform(df_v[["x_rel", "y_rel"]].values.astype(float))
+        sobr = df_v["sobr"].values.astype(float)
+        crianca = (df_v["idade"] <= 12).astype(float).values * 10.0
+        X = np.c_[xy, sobr, crianca]
+
+        k = min(k, len(df_v))
+        km = KMeans(n_clusters=k, n_init=20, random_state=seed).fit(X)
+        df_v["cluster"] = km.labels_
+        
+        clusters = []
+        for i in range(k):
+            sub = df_v[df_v["cluster"] == i]
+            ids_cluster = sub["id"].astype(int).tolist()
+            n_cri = int((sub["idade"] <= 12).sum())
+            n_adu = int((sub["idade"] > 12).sum())
+            print(f"{self.NAME}: cluster_{i+1}.txt -> {len(ids_cluster)} vítimas ({n_cri} crianças, {n_adu} adultos)")
+            clusters.append(ids_cluster)
+
+            filepath = os.path.join(output_dir, f"cluster_{i+1}.txt")
+            with open(filepath, "w", encoding="utf-8") as f:
+                for vid in ids_cluster:
+                    f.write(f"{vid}\n")
+
+        print(f"{self.NAME}: {k} clusters salvos em '{output_dir}/'.")
+        return clusters
