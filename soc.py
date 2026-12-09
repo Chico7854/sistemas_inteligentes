@@ -178,7 +178,7 @@ class Rescuer(AbstAgent):
 
         return pd.DataFrame(rows)
 
-    def prever_tri_e_sobr(self, df_map, clf_path="classificador.joblib", reg_path="regressor.joblib"):
+    def prever_tri_e_sobr(self, df_map, clf_path="modelo_tri.joblib", reg_path="modelo_sobr.joblib"):
         feature_cols = [
             "idade", "fc", "fr", "pas", "spo2", "temp",
             "pr", "sg", "fx", "queim", "gcs", "avpu"
