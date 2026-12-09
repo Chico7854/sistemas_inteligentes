@@ -40,8 +40,8 @@ if __name__ == '__main__':
     print("--- INICIO SMA ---")
     print("------------------")
     # dataset com sinais vitais das vitimas
-    grid_str = "94x94"
-    vict_str = "408v"
+    grid_str = "75x75"
+    vict_str = "410v"
     vict_folder = os.path.join(".", "datasets/vict/", vict_str)
 
     # dataset do ambiente (paredes, posicao das vitimas)
