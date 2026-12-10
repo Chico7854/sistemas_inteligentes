@@ -63,12 +63,12 @@ def imprimir_relatorio_resumo(env, exploradores, socorristas, modo_label):
     (Tabela 1 por sequência de socorro e Tabela 2 acumulada), utilizando os
     valores reais (ground truth) do ambiente após o término da simulação."""
     print("\n=====================================================================")
-    print(f"=== RESUMO PARA O RELATÓRIO ({modo_label}) ===")
+    print(f"=== RESULTADOS DA SIMULAÇÃO ({modo_label}) ===")
     print("=====================================================================")
 
     # Verificação de estado final dos agentes e restrição etária
     mortos = [phy.mind.NAME for phy in env.agents if phy._state == VS.DEAD]
-    print(f"Agentes mortos (VS.DEAD): {len(mortos)} {mortos if mortos else '(nenhum)'}")
+    print(f"Agentes mortos: {len(mortos)} {mortos if mortos else '(nenhum)'}")
 
     violacoes_idade = []
     for soc in socorristas:
@@ -104,7 +104,7 @@ def imprimir_relatorio_resumo(env, exploradores, socorristas, modo_label):
     ve_tri = [sum(1 for v in found_all if env.tri[v] == t) for t in range(4)]
     vs_tri = [sum(1 for v in saved_all if env.tri[v] == t) for t in range(4)]
 
-    print("\n--- Tabela 2: Resultados acumulados ---")
+    print("\n--- Resultados acumulados ---")
     print(
         f"  Exploração: VD={ve_tri[0]}, AM={ve_tri[1]}, VM={ve_tri[2]}, PR={ve_tri[3]} | "
         f"Total Ve={ve}/{env.nb_of_victims} ({100.0 * ve / env.nb_of_victims:.2f}%) | "
@@ -117,7 +117,7 @@ def imprimir_relatorio_resumo(env, exploradores, socorristas, modo_label):
     )
 
     # Tabela 1: Resultados por sequência de socorro
-    print("\n--- Tabela 1: Resultados por sequência de socorro ---")
+    print("\n--- Resultados por sequência de socorro ---")
     print(
         f"{'Seq':>3} | {'Cluster':>7} | {'Agente':>6} | {'VD':>3} {'AM':>3} {'VM':>3} {'PR':>3} | "
         f"{'Total':>5} | {'A* Seq':>8} | {'A* Int':>8} | {'sobr Méd':>8} | {'sobr DP':>8}"
@@ -261,7 +261,7 @@ if __name__ == '__main__':
     args = parse_args()
 
     print("------------------")
-    print("--- INICIO SMA ---")
+    print("--- INÍCIO SMA ---")
     print("------------------")
 
     exp_tlim, soc_tlim = MODOS_TLIM[args.modo]

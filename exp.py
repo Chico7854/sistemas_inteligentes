@@ -374,8 +374,8 @@ class Explorer(AbstAgent):
         """ O simulador chama este metodo a cada ciclo. Da um passo por vez. """
         if self.voltando:
             if not self.caminho:
-                print(f"{self.NAME}: rtime {self.get_rtime():.1f}, "
-                      f"{len(self.victims)} vitimas, invocando o socorrista MESTRE")
+                print(f"{self.NAME}: tempo restante {self.get_rtime():.1f}, "
+                      f"{len(self.victims)} vítimas, invocando o socorrista MESTRE")
                 self.resc.merge_maps(self.NAME, self.map, self.victims)
                 return False
             dx, dy = self.caminho.pop(0)

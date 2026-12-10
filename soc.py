@@ -200,7 +200,7 @@ class Rescuer(AbstAgent):
         print(
             f"{self.NAME}: plano pronto ({n_seqs} seq., {n_plan} vítimas, "
             f"custo A*={self.custo_astar_total:.2f}, retorno={self.custo_retorno_base:.2f}, "
-            f"rtime prev.={tempo_restante - self.custo_retorno_base:.2f})"
+            f"tempo restante prev.={tempo_restante - self.custo_retorno_base:.2f})"
         )
 
     def merge_maps(self, exp_name, map_exp, victims):
@@ -213,13 +213,13 @@ class Rescuer(AbstAgent):
                 difficulty, victim_seq, actions_res = cell_data
                 self.map.add(coord, difficulty, victim_seq, actions_res)
 
-        print(f"{self.NAME}: Map received from explorer {exp_name}")
+        print(f"{self.NAME}: mapa recebido do explorador {exp_name}")
 
         self.victims.update(victims)
         self.explorers_remaining.discard(exp_name)
 
         if self.explorers_remaining:
-            print(f"{self.NAME}: Waiting for remaining explorers... {self.explorers_remaining}")
+            print(f"{self.NAME}: aguardando exploradores restantes... {self.explorers_remaining}")
             return
 
         if self.draw_map:
@@ -253,7 +253,7 @@ class Rescuer(AbstAgent):
             output_dir=self.clusters_dir,
         )
 
-        print(f"\n{self.NAME}: === ATRIBUIÇÃO E SEQUENCIAMENTO (TAREFA 4) ===")
+        print(f"\n{self.NAME}: === ATRIBUIÇÃO E SEQUENCIAMENTO ===")
         for r in self.rescuers:
             cls_ag = atribuicoes.get(r.NAME, [])
             desc = ", ".join(
@@ -273,7 +273,7 @@ class Rescuer(AbstAgent):
     def deliberate(self) -> bool:
         """Executa uma ação planejada por ciclo de raciocínio."""
         if not self.plan:
-            print(f"{self.NAME}: plano concluído na posição ({self.x}, {self.y}), rtime={self.get_rtime():.2f}")
+            print(f"{self.NAME}: plano concluído na posição ({self.x}, {self.y}), tempo restante={self.get_rtime():.2f}")
             return False
 
         dx, dy, vid, seq_idx = self.plan.pop(0)
@@ -293,7 +293,7 @@ class Rescuer(AbstAgent):
                 if seq_idx is not None and 0 <= seq_idx < len(self.sequencias_executadas):
                     self.sequencias_executadas[seq_idx]["vitimas_salvas"].append(vid)
             else:
-                print(f"{self.NAME}: falha em first_aid() na vítima {vid} em ({self.x}, {self.y}) -> {rescued}")
+                print(f"{self.NAME}: falha ao prestar primeiros socorros na vítima {vid} em ({self.x}, {self.y}) -> {rescued}")
 
         return True
 

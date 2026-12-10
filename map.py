@@ -42,7 +42,7 @@ class Map:
 
     def draw(self):
         if not self.map_data:
-            print("Map is empty.")
+            print("Mapa vazio.")
             return
 
         min_x = min(key[0] for key in self.map_data.keys())
