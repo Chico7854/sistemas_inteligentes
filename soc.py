@@ -1,154 +1,305 @@
 ##  RESCUER AGENT
-### @Author: Tacla (UTFPR)
-### Demo of use of VictimSim
-### Not a complete version of DFS; it comes back prematuraly
-### to the base when it enters into a dead end position
+### Base: Tacla (UTFPR)
+### Integração completa:
+###   - Fusão de mapas e previsão de triagem (tri) e sobrevivência (sobr)
+###   - Clusterização com K-Means (k configurável, padrão 11)
+###   - Tarefa 4: Atribuição coordenada e sequenciamento (sequenciamento.py)
+###   - Tarefa 5: Planejamento e execução do socorro com A*, interrupção segura
+###               por limite de tempo e retorno garantido à base
 
+import glob
+import os
 
 from vs.abstract_agent import AbstAgent
 from vs.constants import VS
 from map import Map
+from astar import astar, menor_dificuldade
+from sequenciamento import atribuir_e_sequenciar_clusters
 
-## Classe que define o Agente Rescuer com um plano fixo
+
 class Rescuer(AbstAgent):
-    def __init__(self, env, config_file):
-        """ 
-        @param env: a reference to an instance of the environment class
-        @param config_file: the absolute path to the agent's config file"""
-
+    def __init__(self, env, config_file, pode_crianca=None, num_explorers=5,
+                 num_clusters=11, models_dir="./models", clusters_dir="clusters",
+                 draw_map=False):
+        """
+        @param env: referência para a instância do ambiente (Env)
+        @param config_file: caminho absoluto para o arquivo de cfg do socorrista
+        @param pode_crianca: True se salva todas as idades; False se apenas > 12 anos.
+                             Se None, infere pelo nome (SOC_1 e SOC_2 -> True).
+        @param num_explorers: quantidade de exploradores aguardados pelo mestre
+        @param num_clusters: número de clusters k para o K-Means
+        @param models_dir: pasta contendo modelo_tri.joblib e modelo_sobr.joblib
+        @param clusters_dir: pasta de saída para os arquivos cluster_*.txt
+        @param draw_map: se True, imprime o mapa ASCII no terminal após fusão
+        """
         super().__init__(env, config_file)
 
-        # Specific initialization for the rescuer
-        self.map = Map()            # only SOC_1 has all maps (it is the master)
-        self.victims = {}           # list of found victims
-        self.plan = []              # a list of planned actions
-        self.plan_x = 0             # the x position of the rescuer during the planning phase
-        self.plan_y = 0             # the y position of the rescuer during the planning phase
-        self.plan_visited = set()   # positions already planned to be visited 
-        self.plan_rtime = self.TLIM # the remaing time during the planning phase
-        self.plan_walk_time = 0.0   # previewed time to walk during rescue
-        self.x = 0                  # the current x position of the rescuer when executing the plan
-        self.y = 0                  # the current y position of the rescuer when executing the plan
-        self.explorers_remaining = {"EXP_1", "EXP_2", "EXP_3", "EXP_4", "EXP_5"} # control explorers
-        self.rescuers = []          # list of all rescuers
-                
-        # Starts in IDLE state.
-        # It changes to ACTIVE when the map arrives
+        # Infere permissão etária padrão caso não seja passada explicitamente
+        if pode_crianca is None:
+            try:
+                num_ag = int(self.NAME.split("_")[1])
+                self.pode_crianca = num_ag in (1, 2)
+            except (IndexError, ValueError):
+                self.pode_crianca = True
+        else:
+            self.pode_crianca = bool(pode_crianca)
+
+        self.num_clusters = int(num_clusters)
+        self.models_dir = models_dir
+        self.clusters_dir = clusters_dir
+        self.draw_map = bool(draw_map)
+
+        # Atributos específicos do socorrista
+        self.map = Map()            # mapa unificado (recebido do mestre)
+        self.victims = {}           # vítimas encontradas (agregadas no mestre)
+        self.plan = []              # lista de ações (dx, dy, vid_ou_None, seq_idx_ou_None)
+        self.x = 0                  # posição atual relativa à base
+        self.y = 0
+        self.explorers_remaining = {f"EXP_{i + 1}" for i in range(int(num_explorers))}
+        self.rescuers = []          # lista de todos os socorristas
+
+        # Métricas detalhadas da execução do socorro (para análise e relatório)
+        self.assigned_clusters = []
+        self.sequencias_executadas = []
+        self.custo_retorno_base = 0.0
+        self.custo_astar_total = 0.0
+        self.interrompido_por_tempo = False
+
+        # Começa em IDLE; passa para ACTIVE quando o mestre despacha o socorro
         self.set_state(VS.IDLE)
 
     def set_rescuers(self, rescuers_lst):
-        """ each rescuer has the reference to the others"""
+        """Cada socorrista guarda a referência para toda a equipe de socorristas."""
         self.rescuers = rescuers_lst
-        
-    def do_rescue(self, map, clusters):
-        """ O agente socorrista executa a estratégia de salvamento tendo
-            o mapa e os clusters que foram atribuídos a ele.
-        """
-        # It changes to ACTIVE when the map arrives
-        self.set_state(VS.ACTIVE)
-        
-        print(f"{self.NAME}: socorrista planeja o socorro...")
-        print(f"{self.NAME}: que consiste fazer uma lista de ações e...")
-        print(f"{self.NAME}: salvá-las em self.plan. No método deliberate,")
-        print(f"{self.NAME}: o socorrista executa uma ação do plano por chamada.")
-        
-    def merge_maps(self, exp_name, map, victims):
-        """ The explorer named exp_name sends the map containing the walls and
-        victims' location. The rescuer becomes ACTIVE. From now,
-        the deliberate method is called by the environment"""
 
-        # Merge received map directly into self.map
-        # Merge all visited coordinates from this explorer into self.map
-        for coord, cell_data in map.map_data.items():  
-            # Since each explorer contributes visited cells,
-            # simply add coordinates not yet present
+    def do_rescue(self, map_obj, assigned_clusters, victims_info):
+        """Planeja a trajetória de socorro com A* sobre os clusters sequenciados
+        atribuídos a este agente, interrompendo o trajeto antes de estourar o
+        limite de tempo para garantir o retorno seguro à base.
+
+        @param map_obj: mapa consolidado da exploração (Map)
+        @param assigned_clusters: lista de dicts {cluster_id, ids, tem_crianca, sobr_medio}
+        @param victims_info: dict {vid: {pos, idade, tri, sobr}}
+        """
+        self.map = map_obj
+        self.assigned_clusters = assigned_clusters
+        self.plan = []
+        self.sequencias_executadas = []
+        self.custo_retorno_base = 0.0
+        self.custo_astar_total = 0.0
+        self.interrompido_por_tempo = False
+
+        # Ativa o agente para começar a executar o plano em deliberate()
+        self.set_state(VS.ACTIVE)
+
+        if not assigned_clusters or not self.map.map_data:
+            print(f"{self.NAME}: nenhum cluster atribuído; permanecendo na base.")
+            return
+
+        menor_dif = menor_dificuldade(self.map.map_data)
+        pos_atual = (0, 0)
+        tempo_restante = float(self.TLIM)
+        eps = 1e-6  # margem numérica de segurança contra erro de ponto flutuante
+
+        salvas_planejadas = set()
+        interrompido = False
+
+        for cl in assigned_clusters:
+            seq_idx = len(self.sequencias_executadas)
+            seq_rec = {
+                "cluster_id": cl["cluster_id"],
+                "agente": self.NAME,
+                "tem_crianca": cl["tem_crianca"],
+                "vitimas_planejadas": [],
+                "vitimas_salvas": [],
+                "custo_astar_entrada": 0.0,
+                "custo_astar_interno": 0.0,
+                "custo_astar_total_seq": 0.0,
+            }
+            primeira_no_cluster = True
+
+            for vid in cl["ids"]:
+                if vid in salvas_planejadas:
+                    continue
+                vinfo = victims_info.get(vid)
+                if vinfo is None:
+                    continue
+                # Garantia defensiva da restrição etária (SOC_3, SOC_4, SOC_5 > 12 anos)
+                if not self.pode_crianca and vinfo["idade"] <= 12:
+                    continue
+
+                pos_v = vinfo["pos"]
+
+                # Caminho da posição atual até a próxima vítima pelo A*
+                caminho_ida, custo_ida = astar(
+                    self.map.map_data, pos_atual, pos_v,
+                    self.COST_LINE, self.COST_DIAG, menor_dif
+                )
+                if caminho_ida is None:
+                    continue
+
+                # Caminho de retorno da vítima até a base (0, 0) pelo A*
+                caminho_volta, custo_volta = astar(
+                    self.map.map_data, pos_v, (0, 0),
+                    self.COST_LINE, self.COST_DIAG, menor_dif
+                )
+                if caminho_volta is None:
+                    continue
+
+                # Verifica se há bateria suficiente para: ir até a vítima + first_aid + voltar à base
+                custo_necessario = custo_ida + self.COST_FIRST_AID + custo_volta
+                if custo_necessario + eps <= tempo_restante:
+                    if len(caminho_ida) == 0:
+                        self.plan.append((0, 0, vid, seq_idx))
+                    else:
+                        for dx, dy in caminho_ida[:-1]:
+                            self.plan.append((dx, dy, None, None))
+                        dx_ult, dy_ult = caminho_ida[-1]
+                        self.plan.append((dx_ult, dy_ult, vid, seq_idx))
+
+                    tempo_restante -= (custo_ida + self.COST_FIRST_AID)
+                    pos_atual = pos_v
+                    salvas_planejadas.add(vid)
+                    seq_rec["vitimas_planejadas"].append(vid)
+
+                    if primeira_no_cluster:
+                        seq_rec["custo_astar_entrada"] = custo_ida
+                        primeira_no_cluster = False
+                    else:
+                        seq_rec["custo_astar_interno"] += custo_ida
+                    seq_rec["custo_astar_total_seq"] += custo_ida
+                    self.custo_astar_total += custo_ida
+                else:
+                    # Se o agente já saiu da base, interrompe a sequência para retornar com segurança.
+                    # Se ainda está na base (nenhuma vítima coube), tenta a próxima vítima/cluster.
+                    if pos_atual != (0, 0):
+                        interrompido = True
+                        self.interrompido_por_tempo = True
+                        break
+
+            if seq_rec["vitimas_planejadas"]:
+                self.sequencias_executadas.append(seq_rec)
+
+            if interrompido:
+                break
+
+        # Planeja o retorno à base (0, 0) pelo A*
+        if pos_atual != (0, 0):
+            caminho_volta, custo_volta = astar(
+                self.map.map_data, pos_atual, (0, 0),
+                self.COST_LINE, self.COST_DIAG, menor_dif
+            )
+            if caminho_volta is not None:
+                for dx, dy in caminho_volta:
+                    self.plan.append((dx, dy, None, None))
+                self.custo_retorno_base = custo_volta
+                self.custo_astar_total += custo_volta
+
+        n_plan = len(salvas_planejadas)
+        n_seqs = len(self.sequencias_executadas)
+        print(
+            f"{self.NAME}: plano pronto ({n_seqs} seq., {n_plan} vítimas, "
+            f"custo A*={self.custo_astar_total:.2f}, retorno={self.custo_retorno_base:.2f}, "
+            f"rtime prev.={tempo_restante - self.custo_retorno_base:.2f})"
+        )
+
+    def merge_maps(self, exp_name, map_exp, victims):
+        """Recebe o mapa e as vítimas de cada explorador. Quando todos os
+        exploradores concluem, consolida o mapa, prevê tri e sobr, executa
+        o clustering, faz a atribuição + sequenciamento (Tarefa 4) e aciona
+        os socorristas (Tarefa 5)."""
+        for coord, cell_data in map_exp.map_data.items():
             if not self.map.in_map(coord):
                 difficulty, victim_seq, actions_res = cell_data
                 self.map.add(coord, difficulty, victim_seq, actions_res)
-    
+
         print(f"{self.NAME}: Map received from explorer {exp_name}")
 
-        # Merge found victims
-        #print()
-        #print(f"{self.NAME} Found victs by {exp_name}: {victims}")
         self.victims.update(victims)
-        #print(f"{self.NAME} Updated victs: {self.victims}")
-        
-        # Mark this explorer as received
         self.explorers_remaining.discard(exp_name)
 
         if self.explorers_remaining:
             print(f"{self.NAME}: Waiting for remaining explorers... {self.explorers_remaining}")
             return
-        
-        # print the merged map
-        self.map.draw()
-        
-        # print the found victims by all explorers - you may comment out
-        #for seq, data in self.victims.items():
-        #    coord, vital_signals = data
-        #    x, y = coord
-        #    print(f"{self.NAME} Victim {seq} at ({x}, {y}) vs: {vital_signals}")
+
+        if self.draw_map:
+            self.map.draw()
 
         df_map = self.montar_df_mapa()
-        df_map = self.prever_tri_e_sobr(df_map, "./models")
+        df_map = self.prever_tri_e_sobr(df_map, self.models_dir)
         df_map.to_csv("map.csv", index=False)
         print(f"{self.NAME}: map.csv salvo com {(df_map['id'] != -1).sum()} vítimas previstas.")
+
         ##################
         ### CLUSTERING ###
         ##################
-        # O agente socorrista mestre faz o clustering
-        clusters = self.fazer_clustering(df_map, 11, "clusters")
-        
+        clusters = self.fazer_clustering(df_map, self.num_clusters, self.clusters_dir)
+
+        #######################################
+        ### SEQUENCIAMENTO E ATRIBUIÇÃO T4  ###
+        #######################################
+        rescuers_info = [
+            {"name": r.NAME, "pode_crianca": r.pode_crianca}
+            for r in self.rescuers
+        ]
+        atribuicoes, victims_info = atribuir_e_sequenciar_clusters(
+            self.map.map_data,
+            df_map,
+            clusters,
+            rescuers_info,
+            self.COST_LINE,
+            self.COST_DIAG,
+            self.COST_FIRST_AID,
+            output_dir=self.clusters_dir,
+        )
+
+        print(f"\n{self.NAME}: === ATRIBUIÇÃO E SEQUENCIAMENTO (TAREFA 4) ===")
+        for r in self.rescuers:
+            cls_ag = atribuicoes.get(r.NAME, [])
+            desc = ", ".join(
+                f"C{c['cluster_id']}({'cri' if c['tem_crianca'] else 'adu'}, n={len(c['ids'])}, sobr={c['sobr_medio']:.3f})"
+                for c in cls_ag
+            )
+            perfil = "todas idades" if r.pode_crianca else "> 12 anos"
+            print(f"  {r.NAME} ({perfil}): [{desc}]")
+        print(f"{self.NAME}: arquivos cluster_*.txt atualizados em ordem sequenciada em '{self.clusters_dir}/'.\n")
+
         #####################
         ### SEND CLUSTERS ###
         #####################
-        # Send map and cluster to the other rescuer agents
-        for i in range(5):
-            self.rescuers[i].do_rescue(self.map, clusters)
-            
-        
+        for resc in self.rescuers:
+            resc.do_rescue(self.map, atribuicoes.get(resc.NAME, []), victims_info)
+
     def deliberate(self) -> bool:
-        """ This is the choice of the next action. The simulator calls this
-        method at each reasonning cycle if the agent is ACTIVE.
-        Must be implemented in every agent
-        @return True: there's one or more actions to do
-        @return False: there's no more action to do """
+        """Executa uma ação planejada por ciclo de raciocínio."""
+        if not self.plan:
+            print(f"{self.NAME}: plano concluído na posição ({self.x}, {self.y}), rtime={self.get_rtime():.2f}")
+            return False
 
-        # No more actions to do
-        if self.plan == []:  # empty list, no more actions to do
-           print(f"{self.NAME} has finished the plan")
-           return False
+        dx, dy, vid, seq_idx = self.plan.pop(0)
 
-        # Takes the first action of the plan (walk action) and removes it from the plan
-        dx, dy, there_is_vict = self.plan.pop(0)
-        #print(f"{self.NAME} pop dx: {dx} dy: {dy} vict: {there_is_vict}")
+        if dx != 0 or dy != 0:
+            walked = self.walk(dx, dy)
+            if walked == VS.EXECUTED:
+                self.x += dx
+                self.y += dy
+            else:
+                print(f"{self.NAME}: falha ao andar ({dx}, {dy}) em ({self.x}, {self.y}) -> status {walked}")
+                return False
 
-        # Walk - just one step per deliberation
-        walked = self.walk(dx, dy)
-
-        # Rescue the victim at the current position
-        if walked == VS.EXECUTED:
-            self.x += dx
-            self.y += dy
-            #print(f"{self.NAME} Walk ok - Rescuer at position ({self.x}, {self.y})")
-            # check if there is a victim at the current position
-            if there_is_vict:
-                rescued = self.first_aid() # True when rescued
-                if rescued:
-                    print(f"{self.NAME} Victim rescued at ({self.x}, {self.y})")
-                else:
-                    print(f"{self.NAME} Plan fail - victim not found at ({self.x}, {self.x})")
-        else:
-            print(f"{self.NAME} Plan fail - walk error - agent at ({self.x}, {self.x})")
-            
-        #input(f"{self.NAME} remaining time: {self.get_rtime()} Tecle enter")
+        if vid is not None:
+            rescued = self.first_aid()
+            if rescued is True:
+                if seq_idx is not None and 0 <= seq_idx < len(self.sequencias_executadas):
+                    self.sequencias_executadas[seq_idx]["vitimas_salvas"].append(vid)
+            else:
+                print(f"{self.NAME}: falha em first_aid() na vítima {vid} em ({self.x}, {self.y}) -> {rescued}")
 
         return True
-    
+
     def montar_df_mapa(self):
         import pandas as pd
-        
+
         rows = []
         for (x_rel, y_rel), (difficulty, victim_seq, _) in sorted(self.map.map_data.items()):
             if victim_seq != VS.NO_VICTIM and victim_seq in self.victims:
@@ -176,12 +327,12 @@ class Rescuer(AbstAgent):
     def prever_tri_e_sobr(self, df_map, models_path):
         import joblib
         import numpy as np
-        
+
         feature_cols_tri = [
             "idade", "fc", "fr", "pas", "spo2", "temp",
             "pr", "sg", "fx", "queim"
         ]
-        
+
         feature_cols_sobr = [
             "idade", "fc", "fr", "pas", "spo2", "temp",
             "pr", "sg", "fx", "queim", "gcs", "avpu"
@@ -195,27 +346,32 @@ class Rescuer(AbstAgent):
         clf = joblib.load(f"{models_path}/modelo_tri.joblib")
         reg = joblib.load(f"{models_path}/modelo_sobr.joblib")
 
-        X_clf = df_map.loc[mask, list(clf.feature_names_in_)] if hasattr(clf, "feature_names_in_") else df_map.loc[mask, feature_cols_tri]
-        X_reg = df_map.loc[mask, list(reg.feature_names_in_)] if hasattr(reg, "feature_names_in_") else df_map.loc[mask, feature_cols_sobr]
+        if hasattr(clf, "feature_names_in_"):
+            X_clf = df_map.loc[mask, list(clf.feature_names_in_)]
+        else:
+            X_clf = df_map.loc[mask, feature_cols_tri].values
+
+        if hasattr(reg, "feature_names_in_"):
+            X_reg = df_map.loc[mask, list(reg.feature_names_in_)]
+        else:
+            X_reg = df_map.loc[mask, feature_cols_sobr].values
 
         df_map.loc[mask, "tri"] = clf.predict(X_clf).astype(int)
         df_map.loc[mask, "sobr"] = np.round(reg.predict(X_reg).astype(float), 4)
 
         return df_map
-    
+
     def fazer_clustering(self, df_map, k, output_dir, seed=67):
         from sklearn.cluster import KMeans
         from sklearn.preprocessing import MinMaxScaler
         import numpy as np
-        import os
-        import glob
-        
+
         df_v = df_map[df_map["id"] != -1].copy()
         os.makedirs(output_dir, exist_ok=True)
-        
+
         for old_file in glob.glob(os.path.join(output_dir, "cluster_*.txt")):
             os.remove(old_file)
-            
+
         if df_v.empty:
             print(f"{self.NAME}: Nenhuma vítima encontrada para clusterizar.")
             return []
@@ -228,7 +384,7 @@ class Rescuer(AbstAgent):
         k = min(k, len(df_v))
         km = KMeans(n_clusters=k, n_init=20, random_state=seed).fit(X)
         df_v["cluster"] = km.labels_
-        
+
         clusters = []
         for i in range(k):
             sub = df_v[df_v["cluster"] == i]

@@ -24,15 +24,17 @@ MIN_REGIAO = 3          # regioes desconhecidas menores que isso sao ignoradas
 
 
 class Explorer(AbstAgent):
-    def __init__(self, env, config_file, resc):
+    def __init__(self, env, config_file, resc, num_faixas=NUM_FAIXAS):
         """
         @param env: a reference to the environment
         @param config_file: the absolute path to the explorer's config file
         @param resc: a reference to the rescuer agent to invoke when exploration finishes
+        @param num_faixas: total number of vertical strips (number of explorers)
         """
         super().__init__(env, config_file)
         self.set_state(VS.ACTIVE)
         self.resc = resc
+        self.num_faixas = max(1, int(num_faixas))
         self.x = 0                 # posicao atual, relativa a base
         self.y = 0
         self.map = Map()
@@ -62,10 +64,10 @@ class Explorer(AbstAgent):
 
         # EXP_1 fica com a faixa 0, EXP_2 com a faixa 1, ...
         num = int(self.NAME.split("_")[1]) - 1
-        largura = largura_mapa // NUM_FAIXAS
-        inicio = num * largura
-        fim = inicio + largura - 1
-        if num == NUM_FAIXAS - 1:
+        largura = max(1, largura_mapa // self.num_faixas)
+        inicio = min(num * largura, largura_mapa - 1)
+        fim = min(inicio + largura - 1, largura_mapa - 1)
+        if num == self.num_faixas - 1:
             fim = largura_mapa - 1   # a ultima faixa fica com o que sobrar
 
         self.faixa_min = inicio - base_x
